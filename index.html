@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DOT Toolkit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          bg: '#0a0d14',
+          'bg-elev': '#0d1119',
+          surface: { DEFAULT: '#11151f', 2: '#181d2a', 3: '#1f2636' },
+          line: { DEFAULT: '#232a3c', strong: '#323a52' },
+          ink: { DEFAULT: '#e6eaf3', dim: '#b4bbcc' },
+          muted: { DEFAULT: '#6b7490', dim: '#4a5167' },
+          accent: { DEFAULT: '#5eead4', dim: '#2dd4bf', deep: '#0f766e' },
+          danger: '#f87171',
+          ok: '#86efac',
+        },
+        fontFamily: {
+          mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+          sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          display: ['Instrument Serif', 'Georgia', 'serif'],
+        },
+        boxShadow: {
+          'logo-glow': '0 0 20px rgba(94,234,212,0.25)',
+          'dot-glow': '0 0 8px #5eead4',
+          'toast': '0 10px 40px rgba(94,234,212,0.3)',
+        },
+      },
+    },
+  };
+</script>
+
+<style>
+  html, body {
+    margin: 0;
+    background: #0a0d14;
+    color: #e6eaf3;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    min-height: 100vh;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 20% 0%, rgba(94, 234, 212, 0.06), transparent 60%),
+      radial-gradient(ellipse 60% 40% at 100% 100%, rgba(94, 234, 212, 0.04), transparent 70%);
+    background-attachment: fixed;
+  }
+  .card-glow {
+    background: radial-gradient(circle at 0% 0%, rgba(94,234,212,0.12), transparent 50%);
+  }
+  .output-code .tag { color: #7dd3fc; }
+  .output-code .attr { color: #fbbf24; }
+  .output-code .str { color: #86efac; }
+  .output-code .comment { color: #64748b; font-style: italic; }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: #0a0d14; }
+  ::-webkit-scrollbar-thumb {
+    background: #323a52;
+    border-radius: 5px;
+    border: 2px solid #0a0d14;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: #0f766e; }
+</style>
+
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+// ============== UTIL ==============
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function slugify(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/['']/g, '')
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 30);
+}
+
+function syntaxHighlight(html) {
+  return escapeHtml(html)
+    .replace(/(&lt;!--[\s\S]*?--&gt;)/g, '<span class="comment">$1</span>')
+    .replace(/(&lt;\/?)([a-zA-Z0-9]+)/g, '$1<span class="tag">$2</span>')
+    .replace(/([a-zA-Z-]+)(=)(&quot;[^&]*&quot;)/g, '<span class="attr">$1</span>$2<span class="str">$3</span>');
+}
+
+// ============== CONS EMBARGO LOGIC ==============
+function parseSections(text) {
+  if (!text || !text.trim()) return [];
+  const lines = text.split(/\r?\n/);
+  const sections = [];
+  let current = null;
+
+  for (let raw of lines) {
+    let line = raw.trim();
+    if (!line) continue;
+    const cleaned = line.replace(/^[•●◦○∙·\-\*]\s*/, '').trim();
+    if (!cleaned) continue;
+
+    const isHeading = /:\s*$/.test(raw.trim()) && !/^[•●◦○∙·\-\*]/.test(raw.trim());
+
+    if (isHeading) {
+      current = { heading: cleaned.replace(/:\s*$/, ''), items: [] };
+      sections.push(current);
+    } else {
+      if (!current) {
+        current = { heading: '', items: [] };
+        sections.push(current);
+      }
+      current.items.push(cleaned);
+    }
+  }
+  return sections;
+}
+
+function parseRaw(text) {
+  const result = { title: '', dateRange: '', locationsText: '' };
+  const lines = text.split(/\r?\n/).map(l => l.trim());
+
+  const embargoLineIdx = lines.findIndex(l =>
+    /A Special Event Construction Embargo is in effect for/i.test(l)
+  );
+  if (embargoLineIdx >= 0) {
+    const m = lines[embargoLineIdx].match(/in effect for (?:the )?(.+?)\./i);
+    if (m) result.title = m[1].trim();
+  }
+  if (!result.title) {
+    for (const l of lines) { if (l) { result.title = l; break; } }
+  }
+
+  const fullText = text.replace(/\s+/g, ' ');
+  const dateRangeMatch = fullText.match(
+    /((?:Sun|Mon|Tues?|Wed(?:nes)?|Thurs?|Fri|Satur)(?:day)?,\s+[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?\s*(?:\([^)]+\))?\s*\d{4})\s*[–\-]\s*((?:Sun|Mon|Tues?|Wed(?:nes)?|Thurs?|Fri|Satur)(?:day)?,\s+[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?\s*(?:\([^)]+\))?\s*\d{4})/
+  );
+  if (dateRangeMatch) {
+    result.dateRange = `${dateRangeMatch[1]} – ${dateRangeMatch[2]}`;
+  }
+
+  let locStart = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/Embargoed Locations:/i.test(lines[i])) {
+      locStart = i + 1;
+      break;
+    }
+  }
+
+  if (locStart >= 0) {
+    const locLines = lines.slice(locStart)
+      .filter(l => !/^Embargo(ed)? Dates? ?(& Times)?:?/i.test(l))
+      .filter(l => !/^Date\(s\):?\s*$/i.test(l))
+      .filter(l => !l.match(/^(?:Sun|Mon|Tues?|Wed|Thurs?|Fri|Satur)(?:day)?,\s+[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?\s*(?:\([^)]+\))?\s*\d{4}\s*[–\-]/i));
+    result.locationsText = locLines.join('\n').trim();
+  }
+
+  return result;
+}
+
+function buildHtml(data) {
+  const { title, dateRange, locationsText } = data;
+  const id = slugify(title);
+  const startYear = (dateRange.match(/(\d{4})/) || [])[1] || new Date().getFullYear();
+  const slug = title.toLowerCase()
+    .replace(/['']/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const mapPdf = `emb-${startYear}-${slug}-map.pdf`;
+
+  const out = [];
+
+  out.push(`<!-- TOC link — add to <ul class="linklists"> in chronological order: -->`);
+  out.push(`<!-- <li><a href="#${id}">${escapeHtml(title)}</a></li> -->`);
+  out.push(``);
+  out.push(`<h2 id="${id}">${escapeHtml(title)}</h2>`);
+  out.push(`<p>A Special Event Construction Embargo is in effect for the ${escapeHtml(title)}. During this time frame, only`);
+  out.push(`  emergency work may be performed provided an emergency number is received from the New York City Department of`);
+  out.push(`  Transportation. Any non-emergency permits issued prior to the date of this notice are hereby suspended for the dates`);
+  out.push(`  and locations indicated below. Utility cover openings are also restricted unless an emergency authorization number has`);
+  out.push(`  been obtained from the Department of Transportation. There will be strict enforcement of this embargo and violators`);
+  out.push(`  are subject to be summonsed. The embargoed dates and locations are as follows: (<a`);
+  out.push(`    href="../../downloads/pdf/${mapPdf}">See map</a>):</p>`);
+  out.push(``);
+  out.push(`<p>To apply for a waiver, please email <a href="mailto:specialevents@dot.nyc.gov">specialevents@dot.nyc.gov.</a> In the`);
+  out.push(`  subject line include <strong>\u201Cevent name / waiver request\u201D.</strong> In the body of your email, please describe in`);
+  out.push(`  detail the scope and timeline of work and attach any relevant drawings. If you have any questions, please contact the`);
+  out.push(`  <strong>Office of Special Events: (212) 839-6620</strong>`);
+  out.push(`</p>`);
+  out.push(``);
+  out.push(`<h3>Embargoed Locations:</h3>`);
+  out.push(``);
+  out.push(`<p><strong>Date(s)</strong></p>`);
+  out.push(`<p>${escapeHtml(dateRange)}</p>`);
+  out.push(``);
+  out.push(`<p><strong>Location(s):</strong></p>`);
+  out.push(``);
+
+  const sections = parseSections(locationsText);
+  if (sections.length === 0) {
+    out.push(`<ul>`);
+    out.push(`<!-- no locations parsed -->`);
+    out.push(`</ul>`);
+  } else {
+    sections.forEach(sec => {
+      if (sec.heading) {
+        out.push(`<h4>${escapeHtml(sec.heading)}:</h4>`);
+      }
+      out.push(`<ul>`);
+      sec.items.forEach(item => out.push(`<li>${escapeHtml(item)}</li>`));
+      out.push(`</ul>`);
+      out.push(``);
+    });
+  }
+
+  out.push(`<br>`);
+
+  return out.join('\n');
+}
+
+// ============== HOOKS ==============
+function useRoute() {
+  const read = () => location.hash.replace(/^#\/?/, '') || 'home';
+  const [route, setRoute] = useState(read);
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(read());
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  const navigate = useCallback((r) => { location.hash = '#/' + r; }, []);
+  return [route, navigate];
+}
+
+function useToast() {
+  const [state, setState] = useState({ msg: '', show: false });
+  const timerRef = useRef();
+  const toast = useCallback((msg) => {
+    setState({ msg, show: true });
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setState(s => ({ ...s, show: false })), 1600);
+  }, []);
+  return [state, toast];
+}
+
+// ============== COMPONENTS ==============
+function Toast({ msg, show }) {
+  return (
+    <div
+      className={
+        "fixed bottom-7 left-1/2 -translate-x-1/2 bg-accent text-[#041612] px-[22px] py-[11px] rounded-[5px] " +
+        "font-sans text-[13px] font-semibold pointer-events-none z-[100] shadow-toast transition-all duration-[250ms] " +
+        (show ? "opacity-100 translate-y-0" : "opacity-0 translate-y-5")
+      }
+    >
+      {msg}
+    </div>
+  );
+}
+
+function Navbar({ route, navigate }) {
+  const pill = (r, label) => {
+    const active = route === r;
+    return (
+      <a
+        key={r}
+        onClick={(e) => { e.preventDefault(); navigate(r); }}
+        className={
+          "font-sans text-[13px] font-medium px-3.5 py-[7px] rounded-[5px] cursor-pointer " +
+          "transition-all duration-150 border " +
+          (active
+            ? "text-accent bg-accent/10 border-accent/20"
+            : "text-ink-dim border-transparent hover:text-ink hover:bg-surface")
+        }
+      >
+        {label}
+      </a>
+    );
+  };
+
+  return (
+    <nav className="sticky top-0 z-50 backdrop-blur-[16px] bg-bg/70 border-b border-line">
+      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-3 sm:py-3.5 flex items-center gap-3.5 sm:gap-7">
+        <a
+          onClick={(e) => { e.preventDefault(); navigate('home'); }}
+          className="flex items-center gap-2.5 cursor-pointer"
+        >
+          <div className="w-7 h-7 rounded-md bg-gradient-to-br from-accent to-accent-deep flex items-center justify-center font-mono text-[13px] font-bold text-[#041612] shadow-logo-glow">
+            D
+          </div>
+          <div className="font-display text-[18px] tracking-tight text-ink">
+            DOT <em className="text-accent not-italic font-[inherit]" style={{ fontStyle: 'italic' }}>Toolkit</em>
+          </div>
+        </a>
+        <div className="w-px h-[18px] bg-line" />
+        <div className="flex items-center gap-1 flex-wrap">
+          {pill('home', 'Home')}
+          {pill('cons-embargo', 'Cons Embargo')}
+        </div>
+        <div className="ml-auto font-mono text-[11px] text-muted tracking-[0.04em] hidden sm:block">
+          <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent mr-1.5 shadow-dot-glow align-middle" />
+          Online
+        </div>
+      </div>
+    </nav>
+  );
+}
+
+function SectionLabel({ children }) {
+  return (
+    <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-muted mb-[18px] flex items-center gap-3">
+      {children}
+      <span className="flex-1 h-px bg-gradient-to-r from-line to-transparent" />
+    </div>
+  );
+}
+
+function ToolCard({ active, disabled, tag, tagSoon, icon, name, desc, arrow, onClick }) {
+  return (
+    <div
+      onClick={disabled ? undefined : onClick}
+      className={
+        "group relative overflow-hidden flex flex-col gap-3.5 min-h-[180px] " +
+        "bg-surface border rounded-lg p-6 transition-all duration-200 " +
+        (disabled
+          ? "cursor-not-allowed opacity-50 border-line"
+          : "cursor-pointer border-line hover:-translate-y-0.5 " +
+            (active ? "hover:border-accent/40" : "hover:border-line-strong"))
+      }
+    >
+      {!disabled && (
+        <span className="absolute inset-0 card-glow opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
+      )}
+      {tag && (
+        <span
+          className={
+            "absolute top-4 right-4 font-mono text-[9px] tracking-[0.12em] uppercase px-2 py-[3px] " +
+            "rounded-[3px] font-semibold border " +
+            (tagSoon
+              ? "bg-surface-2 text-muted border-line"
+              : "bg-accent/10 text-accent border-accent/20")
+          }
+        >
+          {tag}
+        </span>
+      )}
+      <div
+        className={
+          "w-10 h-10 rounded-lg flex items-center justify-center font-mono text-base font-semibold border " +
+          (active
+            ? "bg-accent/10 border-accent/30 text-accent"
+            : "bg-surface-2 border-line " + (disabled ? "text-muted" : "text-accent"))
+        }
+      >
+        {icon}
+      </div>
+      <h2 className="font-display text-[22px] font-normal text-ink m-0 tracking-tight">{name}</h2>
+      <p className="text-[13px] text-ink-dim leading-[1.5] m-0">{desc}</p>
+      <div
+        className={
+          "mt-auto font-mono text-[11px] tracking-[0.1em] uppercase transition-colors duration-150 flex items-center gap-1.5 " +
+          (disabled ? "text-muted-dim" : "text-muted group-hover:text-accent")
+        }
+      >
+        {arrow}
+      </div>
+    </div>
+  );
+}
+
+function Breadcrumb({ children }) {
+  return (
+    <div className="font-mono text-[11px] tracking-[0.08em] text-muted uppercase mb-3.5 flex items-center gap-2">
+      {children}
+    </div>
+  );
+}
+
+function PageTitle({ children }) {
+  return (
+    <h1 className="font-display font-normal text-[38px] sm:text-[52px] tracking-tight m-0 mb-3 leading-[1.05]">
+      {children}
+    </h1>
+  );
+}
+
+function HomeView({ navigate }) {
+  return (
+    <div className="max-w-[1120px] mx-auto px-4 sm:px-6 pt-8 sm:pt-14 pb-20 sm:pb-24">
+      <div className="mb-12">
+        <Breadcrumb>
+          Workspace <span className="text-muted-dim">/</span> Tools
+        </Breadcrumb>
+        <PageTitle>
+          Internal <em className="italic text-accent">tools</em>,<br />built for the work.
+        </PageTitle>
+        <p className="text-ink-dim text-base max-w-[640px] leading-[1.55]">
+          A growing collection of utilities to speed up repetitive tasks. Pick a tool below to get started.
+        </p>
+      </div>
+
+      <SectionLabel>Available</SectionLabel>
+      <div className="grid gap-4 mb-12 grid-cols-1 sm:[grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
+        <ToolCard
+          active
+          tag="Active"
+          icon="C"
+          name="Cons Embargo"
+          desc="Paste construction embargo text from PDFs and generate formatted HTML blocks ready to drop into embargoes.shtml."
+          arrow="Open tool →"
+          onClick={() => navigate('cons-embargo')}
+        />
+      </div>
+
+      <SectionLabel>Coming soon</SectionLabel>
+      <div className="grid gap-4 mb-12 grid-cols-1 sm:[grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
+        {[0, 1, 2].map(i => (
+          <ToolCard
+            key={i}
+            disabled
+            tag="Soon"
+            tagSoon
+            icon="+"
+            name="New Tool"
+            desc="Placeholder card — future tools will appear here as you add them."
+            arrow="—"
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Button({ primary, children, ...rest }) {
+  const base = "font-sans text-[13px] font-medium px-[18px] py-2.5 rounded-[5px] border cursor-pointer transition-all duration-150";
+  const cls = primary
+    ? base + " bg-accent text-[#051612] border-accent font-semibold hover:bg-[#7ff0dd] hover:border-[#7ff0dd]"
+    : base + " bg-surface-2 text-ink border-line-strong hover:border-accent hover:text-accent";
+  return <button className={cls} {...rest}>{children}</button>;
+}
+
+function ConsEmbargoView({ navigate, toast }) {
+  const [raw, setRaw] = useState('');
+  const [rawHtml, setRawHtml] = useState('');
+
+  const highlighted = useMemo(() => rawHtml ? syntaxHighlight(rawHtml) : '', [rawHtml]);
+
+  const onGenerate = () => {
+    if (!raw.trim()) { toast('Paste something first'); return; }
+    const data = parseRaw(raw);
+    if (!data.title) { toast('Could not find title'); return; }
+    setRawHtml(buildHtml(data));
+    toast('Generated \u2713');
+  };
+
+  const onClear = () => {
+    setRaw('');
+    setRawHtml('');
+  };
+
+  const onCopy = async () => {
+    if (!rawHtml) { toast('Nothing to copy'); return; }
+    try {
+      await navigator.clipboard.writeText(rawHtml);
+      toast('Copied \u2713');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = rawHtml;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      toast('Copied \u2713');
+    }
+  };
+
+  return (
+    <div className="max-w-[900px] mx-auto px-4 sm:px-6 pt-8 sm:pt-14 pb-20 sm:pb-24">
+      <div className="mb-12">
+        <Breadcrumb>
+          <a
+            onClick={(e) => { e.preventDefault(); navigate('home'); }}
+            className="text-muted cursor-pointer hover:text-accent transition-colors"
+          >
+            Home
+          </a>
+          <span className="text-muted-dim">/</span>
+          <span>Cons Embargo</span>
+        </Breadcrumb>
+        <PageTitle>
+          Cons <em className="italic text-accent">Embargo</em>
+        </PageTitle>
+        <p className="text-ink-dim text-base max-w-[640px] leading-[1.55]">
+          Paste the event text from the PDF and get a ready-to-use HTML block for embargoes.shtml.
+        </p>
+      </div>
+
+      <div className="mb-7">
+        <label className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted mb-2.5 block">
+          Paste event text from PDF
+        </label>
+        <textarea
+          value={raw}
+          onChange={(e) => setRaw(e.target.value)}
+          placeholder="Paste the full event text here — title, intro paragraph, date range, embargoed locations..."
+          className="w-full bg-surface border border-line-strong text-ink font-mono text-[13px] p-4 rounded-[5px] outline-none min-h-[260px] resize-y leading-[1.6] transition-all focus:border-accent focus:ring-[3px] focus:ring-accent/10"
+        />
+        <div className="flex gap-2.5 mt-3.5 flex-wrap">
+          <Button primary onClick={onGenerate}>Generate HTML →</Button>
+          <Button onClick={onClear}>Clear</Button>
+        </div>
+      </div>
+
+      <div className="mb-7">
+        <label className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted mb-2.5 block">
+          Output
+        </label>
+        <div className="relative">
+          <button
+            onClick={onCopy}
+            className="absolute top-2.5 right-2.5 font-sans text-[11px] font-semibold px-3 py-[7px] rounded-[5px] bg-accent text-[#051612] border border-accent cursor-pointer transition-all duration-150 hover:bg-[#7ff0dd] hover:border-[#7ff0dd] z-10"
+          >
+            Copy
+          </button>
+          {rawHtml ? (
+            <pre
+              className="output-code bg-[#050810] border border-line rounded-[5px] font-mono text-[12.5px] leading-[1.7] p-5 whitespace-pre overflow-x-auto text-[#d0d5e0] m-0 min-h-[120px]"
+              dangerouslySetInnerHTML={{ __html: highlighted }}
+            />
+          ) : (
+            <pre className="bg-[#050810] border border-line rounded-[5px] font-mono text-[12.5px] leading-[1.7] p-5 whitespace-pre overflow-x-auto text-muted italic m-0 min-h-[120px]">
+              Paste above and click Generate.
+            </pre>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============== APP ==============
+function App() {
+  const [route, navigate] = useRoute();
+  const [toastState, toast] = useToast();
+
+  return (
+    <>
+      <Navbar route={route} navigate={navigate} />
+      {route === 'home' && <HomeView navigate={navigate} />}
+      {route === 'cons-embargo' && <ConsEmbargoView navigate={navigate} toast={toast} />}
+      <Toast msg={toastState.msg} show={toastState.show} />
+    </>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
