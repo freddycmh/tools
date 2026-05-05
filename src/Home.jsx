@@ -79,11 +79,20 @@ export default function Home({ navigate }) {
           arrow="Open tool →"
           onClick={() => navigate('cons-embargo')}
         />
+        <ToolCard
+          active
+          tag="Active"
+          icon="P"
+          name="Press Release"
+          desc="Convert plain-text press releases into the NYC DOT .shtml template with auto title-casing, speaker attribution bolding, and a live preview."
+          arrow="Open tool →"
+          onClick={() => navigate('press-release')}
+        />
       </div>
 
       <SectionLabel>Coming soon</SectionLabel>
       <div className="grid gap-4 mb-12 grid-cols-1 sm:[grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
-        {[0, 1, 2].map(i => (
+        {[0, 1].map(i => (
           <ToolCard
             key={i}
             disabled

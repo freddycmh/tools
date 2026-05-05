@@ -36,6 +36,7 @@ export default function Navbar({ route, navigate }) {
         <div className="flex items-center gap-1 flex-wrap">
           {pill('home', 'Home')}
           {pill('cons-embargo', 'Cons Embargo')}
+          {pill('press-release', 'Press Release')}
         </div>
         <div className="ml-auto font-mono text-[11px] text-muted tracking-[0.04em] hidden sm:block">
           <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent mr-1.5 shadow-dot-glow align-middle" />
