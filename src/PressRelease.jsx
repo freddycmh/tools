@@ -34,8 +34,8 @@ export default function PressRelease({ navigate, toast }) {
         : { cls: 'warn', text: 'No all-caps headline found' }
     );
     arr.push(
-      parsed.subtitle
-        ? { cls: 'ok', text: 'Subtitle captured' }
+      parsed.subtitles.length
+        ? { cls: 'ok', text: `${parsed.subtitles.length} subtitle${parsed.subtitles.length === 1 ? '' : 's'} captured` }
         : { cls: 'warn', text: 'No subtitle (will be omitted)' }
     );
     arr.push({

@@ -107,24 +107,23 @@ export function parseRelease(raw) {
     }
   }
 
-  let subtitle = '';
-  let subtitleIdx = -1;
-  if (headlineIdx >= 0 && headlineIdx + 1 < paragraphs.length) {
-    const next = paragraphs[headlineIdx + 1];
-    if (!isAllCaps(next) && !/^["\u201C]/.test(next) && !/^NEW\s+YORK/i.test(next)) {
-      subtitle = next;
-      subtitleIdx = headlineIdx + 1;
+  const subtitles = [];
+  if (headlineIdx >= 0) {
+    for (let i = headlineIdx + 1; i < paragraphs.length; i++) {
+      const next = paragraphs[i];
+      if (isAllCaps(next) || /^["\u201C]/.test(next) || /^NEW\s+YORK/i.test(next)) break;
+      subtitles.push(next);
     }
   }
 
-  const startBody = subtitleIdx >= 0 ? subtitleIdx + 1 : headlineIdx >= 0 ? headlineIdx + 1 : 0;
+  const startBody = headlineIdx >= 0 ? headlineIdx + 1 + subtitles.length : 0;
   const body = paragraphs.slice(startBody);
 
   return {
     date,
     headline,
     headlineTitleCased: headline ? titleCase(headline) : '',
-    subtitle,
+    subtitles,
     body,
     contactLineFound,
   };
@@ -133,9 +132,9 @@ export function parseRelease(raw) {
 export function buildSHTML(parsed) {
   if (!parsed) return { shtml: '', totalBolded: 0 };
 
-  const title = parsed.headlineTitleCased || '[HEADLINE]';
-  const date = parsed.date || '[DATE]';
-  const subtitle = parsed.subtitle;
+  const title = htmlEscape(parsed.headlineTitleCased || '[HEADLINE]');
+  const date = htmlEscape(parsed.date || '[DATE]');
+  const subtitles = parsed.subtitles;
 
   let bodyHTML = '';
   let totalBolded = 0;
@@ -146,8 +145,8 @@ export function buildSHTML(parsed) {
     bodyHTML += `<p>${html}</p>\n\n`;
   }
 
-  const subtitleBlock = subtitle
-    ? `\n<p align="center"><em>${htmlEscape(subtitle)}</em></p>\n\n\n\n`
+  const subtitleBlock = subtitles.length
+    ? `\n${subtitles.map((t) => `<p align="center"><em>${htmlEscape(t)}</em></p>`).join('\n\n')}\n\n\n\n`
     : `\n`;
 
   const shtml =
@@ -169,7 +168,7 @@ export function buildSHTML(parsed) {
 <p class="post-header small">IMMEDIATE RELEASE<br />
     ${date}<br />
     Contact: (212) 839-4850, <a href="mailto:press@dot.nyc.gov">press@dot.nyc.gov</a>
-
+</p>
 
 <h2 id="page_subtitle">${title}</h2>
 
@@ -216,7 +215,7 @@ export function buildPreview(parsed) {
   if (!parsed) return '';
   const title = parsed.headlineTitleCased || '[HEADLINE]';
   const date = parsed.date || '[DATE]';
-  const subtitle = parsed.subtitle;
+  const subtitles = parsed.subtitles;
 
   let bodyHTML = '';
   for (const p of parsed.body) {
@@ -233,7 +232,7 @@ export function buildPreview(parsed) {
       Contact: (212) 839-4850, <a href="mailto:press@dot.nyc.gov">press@dot.nyc.gov</a>
     </p>
     <h2 class="pr-subtitle">${htmlEscape(title)}</h2>
-    ${subtitle ? `<p class="centered-em">${htmlEscape(subtitle)}</p>` : ''}
+    ${subtitles.map((t) => `<p class="centered-em">${htmlEscape(t)}</p>`).join('')}
     ${bodyHTML}
     <div class="thirty">###</div>
   `;
